@@ -2,56 +2,51 @@ import requests
 from bs4 import BeautifulSoup
 import time
 
-BASE_URL = "http://quotes.toscrape.com/page/{}/"
+BASE_URL = "https://books.toscrape.com/catalogue/page-{}.html"
 
 
-def scrape_page(page_num: int) -> list[dict]:
-    url = BASE_URL.format(page_num)
-    # Делаем запрос
-    response = requests.get(url)
-    if response.status_code != 200:
-        return []
+def scrape_books(total_pages: int = 50) -> list[dict]:
+    all_books = []
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
-    # Передаем HTML в BeautifulSoup
-    soup = BeautifulSoup(response.text, 'html.parser')
-    quotes_data = []
+    for page in range(1, total_pages + 1):
+        print(f"Парсинг страницы {page}...")
+        url = BASE_URL.format(page)
+        try:
+            response = requests.get(url, headers=headers, timeout=15)
+            if response.status_code != 200:
+                print(f"  Страница {page} не найдена (конец?).")
+                break
 
-    # Находим все блоки с цитатами
-    for quote_block in soup.find_all('div', class_='quote'):
-        # Извлекаем текст
-        text = quote_block.find('span', class_='text').get_text(strip=True)
+            soup = BeautifulSoup(response.text, 'html.parser')
+            books = soup.find_all('article', class_='product_pod')
 
-        # Извлекаем автора
-        author_block = quote_block.find('small', class_='author')
-        author = author_block.get_text(strip=True)
+            if not books:
+                break
 
-        # Извлекаем дату рождения автора (для этого нужно перейти на страницу автора)
-        author_link = quote_block.find('a')['href']
-        author_url = f"http://quotes.toscrape.com{author_link}"
-        author_page = requests.get(author_url)
-        author_soup = BeautifulSoup(author_page.text, 'html.parser')
+            for book in books:
+                title = book.find('h3').find('a')['title']
+                price_text = book.find('p', class_='price_color').get_text(strip=True)
+                # Убираем символ валюты, оставляем число
+                price = float(price_text.replace('£', '').replace('Â', '').strip())
 
-        born_date_tag = author_soup.find('span', class_='author-born-date')
-        born_date = born_date_tag.get_text(strip=True) if born_date_tag else None
+                # Название категории (жанра) лежит в хлебных крошках на странице книги,
+                # но для простоты можно взять рейтинг или оставить тег пустым.
+                # Если нужны категории, придётся заходить в карточку каждой книги.
+                # Пока для скорости сохраним только название и цену.
+                all_books.append({
+                    "title": title,
+                    "price": price,
+                    "author": "Unknown",  # На этом сайте нет авторов в карточке
+                    "born_date": None,
+                    "tags": []  # Нет тегов в листинге
+                })
 
-        # Извлекаем теги
-        tags = [tag.get_text(strip=True) for tag in quote_block.find_all('a', class_='tag')]
+            print(f"  Собрано: {len(books)} (всего: {len(all_books)})")
+            time.sleep(0.5)  # Вежливая пауза
 
-        quotes_data.append({
-            'text': text,
-            'author': author,
-            'born_date': born_date,
-            'tags': tags
-        })
+        except requests.RequestException as e:
+            print(f"  Ошибка: {e}")
+            time.sleep(2)
 
-        time.sleep(0.1)  # Небольшая пауза, чтобы не нагружать сервер
-
-    return quotes_data
-
-
-def scrape_pages(num_pages: int) -> list[dict]:
-    all_quotes = []
-    for i in range(1, num_pages + 1):
-        print(f"Парсинг страницы {i}...")
-        all_quotes.extend(scrape_page(i))
-    return all_quotes
+    return all_books
